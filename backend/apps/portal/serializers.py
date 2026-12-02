@@ -347,16 +347,21 @@ class ExpedientePortalDetailSerializer(ExpedientePortalListSerializer):
         return ExpedientePortalLineaSerializer(qs, many=True).data
 
     def get_documentos(self, obj):
-        # Whitelist de kinds públicos para el cliente
-        PUBLIC_KINDS = [
-            "Proforma", "Proforma MWT",
-            "BL", "AWB", "Bill of Lading", "Airway Bill",
-            "Factura", "Invoice", "Packing List", "Certificado",
-            "Confirmación SAP",   # visible como comprobante de fabricación
-        ]
-        qs = Documento.objects.filter(
-            expediente_id=obj.id,
-            is_active=True,
-            kind__in=PUBLIC_KINDS,
-        ).order_by("-fecha", "-created_at")
+        # Sprint 2026-12-02 · La whitelist comparaba ETIQUETAS ("Proforma",
+        # "Factura") contra `documento.kind`, que guarda CÓDIGOS
+        # ("PROFORMA", "FACTURA", "OC"): no matcheaba nada y el cliente veía
+        # su expediente SIN documentos. Tampoco filtraba por audiencia.
+        #
+        # Regla: lo que el cliente puede ver es lo marcado audience='CLIENT'
+        # (misma regla que /api/documentos/), excluyendo los kinds internos.
+        qs = (
+            Documento.objects.filter(
+                expediente_id=obj.id,
+                is_active=True,
+                audience="CLIENT",
+            )
+            .exclude(kind__iregex=r"^(ART-|SAP|FABRICA|PROFORMA_FABRICA)")
+            .exclude(kind__in=["ART-04", "OTRO_INTERNO"])
+            .order_by("-fecha", "-created_at")
+        )
         return ExpedientePortalDocumentoSerializer(qs, many=True).data
