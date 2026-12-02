@@ -70,6 +70,14 @@ class NodoBuilderArtifactsListCreateView(APIView):
         # interno (admin/manager/operator/...) los ve todos.
         if es_cliente:
             qs = qs.filter(publicado=True)
+            # Sprint 2026-12-02 · y además solo los artefactos cuyas líneas son
+            # de expedientes SUYOS: un almacén compartido no debe exponer el
+            # BL/factura de otro cliente.
+            from apps.nodos.scope import client_artifact_ids
+
+            ids_ok = client_artifact_ids(request.user)
+            if ids_ok is not None:
+                qs = qs.filter(id__in=ids_ok)
 
 
         template_id = request.query_params.get("template_id")
@@ -202,7 +210,7 @@ class NodoBuilderArtifactDetailView(APIView):
 
     def get(self, request, nodo_id, artifact_id):
         from apps.core.permissions import _is_client_viewer as _cli
-        from apps.nodos.scope import client_can_see_nodo
+        from apps.nodos.scope import client_can_see_nodo, client_can_see_artifact
 
         es_cliente = _cli(request.user)
         if es_cliente and not client_can_see_nodo(request.user, nodo_id):
@@ -211,7 +219,9 @@ class NodoBuilderArtifactDetailView(APIView):
         obj = self._get_or_404(nodo_id, artifact_id)
         if obj is None:
             return Response({"detail": "Artefacto no existe"}, status=404)
-        if es_cliente and not obj.publicado:
+        if es_cliente and not client_can_see_artifact(
+            request.user, obj.id, bool(obj.publicado), nodo_id=nodo_id,
+        ):
             return Response({"detail": "Artefacto no existe"}, status=404)
         payload = NodoBuilderArtifactInstanceSerializer(obj).data
         if es_cliente:
@@ -675,4 +685,13 @@ class NodoBuilderArtifactExpedientesView(APIView):
         except Exception as exc:
             log.exception("artifact_expedientes SQL failed")
             return Response({"detail": f"SQL error: {exc}"}, status=500)
+
+        # Sprint 2026-12-02 · un cliente sólo ve SUS expedientes. El nodo puede
+        # ser un almacén compartido con carga de varias empresas.
+        if _cli(request.user):
+            from apps.nodos.scope import _client_exp_ids
+
+            propios = _client_exp_ids(request.user)
+            if propios is not None:
+                rows = [r for r in rows if str(r.get("expediente_id")) in propios]
         return Response(rows)
