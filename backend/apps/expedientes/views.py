@@ -6237,6 +6237,47 @@ class DocumentoViewSet(viewsets.ViewSet):
             return Response({"detail": "Documento no existe"}, status=404)
         return Response(DocumentoSerializer(d).data)
 
+    def destroy(self, request, pk=None):
+        """DELETE /api/documentos/{id}/ — baja lógica del documento.
+
+        Sprint 2026-12-02 · La tool MCP `documento_eliminar` y la guía de
+        operación decían "bórralo y re-súbelo", pero el ViewSet no definía
+        `destroy`: DRF respondía 405 y los registros rotos (storage_url a un
+        objeto que ya no existe) quedaban ahí para siempre.
+
+        Es BAJA LÓGICA (`is_active = false`): no toca el binario en MinIO ni
+        pierde la fila, así que se puede auditar o revertir.
+        """
+        denied = _deny_client_mutation(request, action_label="documento.delete")
+        if denied is not None:
+            return denied
+
+        try:
+            d = Documento.objects.get(pk=pk, is_active=True)
+        except (Documento.DoesNotExist, ValueError, TypeError):
+            return Response({"detail": "Documento no existe"}, status=404)
+
+        exp_ids = scoped_expediente_ids(request.user)
+        if exp_ids is not None and str(d.expediente_id) not in exp_ids:
+            return Response({"detail": "Documento no existe"}, status=404)
+        doc_aud = getattr(d, "audience", "CLIENT")
+        if _is_client_viewer(request) and doc_aud != "CLIENT":
+            return Response({"detail": "Documento no existe"}, status=404)
+        if doc_aud == "ADMIN_ONLY" and not _is_admin_viewer(request):
+            return Response({"detail": "Documento no existe"}, status=404)
+
+        with connection.cursor() as c:
+            c.execute(
+                "UPDATE expedientes.documento SET is_active = FALSE, updated_at = now() WHERE id = %s",
+                [str(d.id)],
+            )
+        log.info(
+            "[documento.destroy] baja logica id=%s kind=%s audience=%s codigo=%s por=%s",
+            d.id, d.kind, doc_aud, d.codigo,
+            getattr(request.user, "email", "?") or getattr(request.user, "username", "?"),
+        )
+        return Response(status=204)
+
     def create(self, request):
         denied = _deny_client_mutation(request, action_label="documento.create")
         if denied is not None:
