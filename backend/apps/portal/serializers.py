@@ -228,6 +228,22 @@ class ExpedientePortalListSerializer(serializers.ModelSerializer):
     estado_cliente_es   = serializers.SerializerMethodField()
     estado_cliente_en   = serializers.SerializerMethodField()
     estado_cliente_step = serializers.SerializerMethodField()
+    # Sprint 2026-12-02 · `coverage_pct` figuraba en `fields` pero NO existe en
+    # el modelo Expediente (sí en Oc): la lista del Portal devolvía 500
+    # (ImproperlyConfigured) para todos los clientes desde 2026-04. Se calcula
+    # como Oc: líneas con SAP confirmado / líneas activas.
+    coverage_pct        = serializers.SerializerMethodField()
+
+    def get_coverage_pct(self, obj):
+        cached = getattr(obj, "_coverage_pct", None)
+        if cached is not None:
+            return cached
+        qs = Linea.objects.filter(expediente_id=obj.id, is_active=True)
+        total = qs.count()
+        if not total:
+            return 0
+        con_sap = qs.exclude(sap__isnull=True).exclude(sap="").count()
+        return round(con_sap / total, 4)
 
     class Meta:
         model  = Expediente
