@@ -281,6 +281,16 @@ def _client_can_see_artefacto(art: dict) -> bool:
     return bool(art.get("publicado"))
 
 
+def client_can_see_documento(doc: dict) -> bool:
+    """API pública: ¿este documento es visible para un client_b2b?
+
+    Un documento interno (MWT_INTERNAL / ADMIN_ONLY / FABRICA) o de un kind
+    interno (SAP, ART-…) NO lo es, aunque el binario exista y el token de
+    servicio pueda firmarlo.
+    """
+    return _client_can_see_documento(doc or {})
+
+
 def filter_documentos_for_role(payload, role: str):
     """Filtra la lista de documentos según el rol.
 

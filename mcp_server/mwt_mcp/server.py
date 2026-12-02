@@ -36,6 +36,7 @@ from .enrich import (
 from .helpers import _persist_mcp_audit
 from .jwt_minter import get_identity_user
 from .redact import (
+    client_can_see_documento,
     filter_artefactos_for_role,
     filter_documentos_for_role,
     is_client,
@@ -2830,6 +2831,18 @@ def documento_descargar(documento_id: str, ttl_minutes: int | None = None) -> An
         doc = api.get(f"documentos/{documento_id}/")
     except MwtApiError as e:
         return {"error": True, "status": e.status, "detail": e.payload, "url": e.url}
+
+    # Ola 7 · 2026-12-02 · El binario se firma con el token de SERVICIO, así que
+    # el gate de audience del backend no alcanza: acá se verifica que el
+    # documento sea visible para el rol del usuario conectado. Sin esto, un
+    # client_b2b con el id de una factura MWT_INTERNAL (costos y margen) se
+    # llevaba un enlace de descarga válido.
+    _role = _current_role()
+    if is_client(_role) and isinstance(doc, dict) and not client_can_see_documento(doc):
+        return {"error": True, "status": 404,
+                "detail": "El documento no existe o no está visible para tu rol.",
+                "hint": "Para tu factura comercial usá `documento_listar` (kind=FACTURA) "
+                        "y descargá el documento de audiencia cliente."}
     storage_url = None
     if isinstance(doc, dict):
         storage_url = doc.get("storage_url")

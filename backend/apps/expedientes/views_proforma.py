@@ -443,6 +443,19 @@ def factura_payload(request, expediente_id):
     except (TypeError, ValueError):
         return Response({"detail": "expediente_id inválido"}, status=400)
 
+    # Sprint 2026-12-02 · El payload es la MATERIA PRIMA del generador de la
+    # factura comercial: trae `unit_price_mwt`, `unit_value_usd`,
+    # `unit_cost_usd`, `landed_cost_usd` y `cost_share_usd` por línea. Un
+    # client_b2b no lo usa (su factura es un DOCUMENTO con audience=CLIENT); si
+    # lo pidiera vería el costo y el margen de MWT. Se cierra a clientes.
+    from apps.core.permissions import _is_client_viewer as _cli
+
+    if _cli(request.user):
+        return Response({
+            "detail": "El payload del generador de factura es interno.",
+            "hint": "Tu factura comercial es un documento: /api/documentos/?expediente=…",
+        }, status=403)
+
     import datetime as _dt
     from apps.core.constants import MWT_OPERATING_CLIENT_ID
     pid = str(expediente_id)

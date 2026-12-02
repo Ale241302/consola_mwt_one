@@ -68,6 +68,10 @@ _CLIENT_FORBIDDEN_TOOLS = frozenset({
     "expediente_phase_durations_get",
     "expediente_phase_durations_set",
     "expediente_envio_backfill",
+    # 2026-12-02 · `factura_payload` es el payload crudo del GENERADOR de
+    # factura: trae precio MWT, costo, landed y margen por línea. El cliente
+    # nunca lo usa: su factura es un DOCUMENTO con audiencia CLIENT.
+    "factura_payload",
 })
 
 # Herramientas bloqueadas para TODOS los roles, con motivo y alternativa.

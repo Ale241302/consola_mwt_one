@@ -6624,6 +6624,19 @@ class DocumentoViewSet(viewsets.ViewSet):
         except Documento.DoesNotExist:
             return Response({"detail": "Documento no existe"}, status=404)
 
+        # Sprint 2026-12-02 · mismo gate que `retrieve`. Antes esta acción
+        # devolvía 200 + el `key` del objeto para documentos que el usuario no
+        # podía ver (p. ej. una factura MWT_INTERNAL pedida por un client_b2b),
+        # mientras `retrieve` respondía 404: filtraba existencia y ubicación.
+        exp_ids = scoped_expediente_ids(request.user)
+        if exp_ids is not None and str(d.expediente_id) not in exp_ids:
+            return Response({"detail": "Documento no existe"}, status=404)
+        doc_aud = getattr(d, "audience", "CLIENT")
+        if _is_client_viewer(request.user) and doc_aud != "CLIENT":
+            return Response({"detail": "Documento no existe"}, status=404)
+        if doc_aud == "ADMIN_ONLY" and not _is_admin_viewer(request.user):
+            return Response({"detail": "Documento no existe"}, status=404)
+
         # Sprint 2026-05-08 · DOCUMENTO DINÁMICO. Si el storage_url tiene
         # marcador `dynamic://...`, devolvemos la URL del endpoint que
         # renderiza on-demand (no toca MinIO).
