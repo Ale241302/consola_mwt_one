@@ -6282,6 +6282,39 @@ class DocumentoViewSet(viewsets.ViewSet):
                 from apps.storage.services import put_object_stream, generate_signed_url
                 safe_name = fname.replace("/", "_").replace("\\", "_")
                 key = f"documento/{doc_uuid}/{safe_name}"
+
+                # Anti-mojibake (2026-12-02). Los HTML/TXT generados fuera del
+                # navegador (agentes, scripts, MCP) pueden llegar con el texto
+                # UTF-8 double-encoded: "EmisiÃ³n" en vez de "Emisión". Así se
+                # guardaron 70+ facturas el 2026-11-09. Antes de subir se
+                # revierte un nivel de double-encoding; un archivo sano no se
+                # toca (ni un byte).
+                try:
+                    from apps.storage import mojibake as _mojibake
+
+                    if (file_ext in _mojibake.TEXT_EXTS
+                            and 0 < file_size <= 8 * 1024 * 1024):
+                        documento_file.seek(0)
+                        _raw = documento_file.read()
+                        _fixed, _seqs = _mojibake.repair_bytes(_raw)
+                        if _seqs:
+                            from django.core.files.base import ContentFile
+
+                            documento_file = ContentFile(_fixed, name=fname)
+                            file_size = len(_fixed)
+                            log.warning(
+                                "[documento.create] mojibake reparado en %s "
+                                "(%s secuencias, %s -> %s bytes, key=%s)",
+                                fname, _seqs, len(_raw), len(_fixed), key,
+                            )
+                        else:
+                            documento_file.seek(0)
+                except Exception as _enc_e:  # noqa: BLE001 - nunca romper el upload
+                    log.warning("[documento.create] saneo de encoding omitido: %s", _enc_e)
+                    try:
+                        documento_file.seek(0)
+                    except Exception:  # noqa: BLE001
+                        pass
                 # documento_file es UploadedFile -> compatible con file_stream.
                 # Si es ImageField/InMemoryUpload, .file es el stream interno;
                 # con put_object_stream con length=size todo eso es manejado.
