@@ -448,9 +448,9 @@ def factura_payload(request, expediente_id):
     # `unit_cost_usd`, `landed_cost_usd` y `cost_share_usd` por línea. Un
     # client_b2b no lo usa (su factura es un DOCUMENTO con audience=CLIENT); si
     # lo pidiera vería el costo y el margen de MWT. Se cierra a clientes.
-    from apps.core.permissions import _is_client_viewer as _cli
+    from .views import _is_client_viewer as _cli_request
 
-    if _cli(request.user):
+    if _cli_request(request):
         return Response({
             "detail": "El payload del generador de factura es interno.",
             "hint": "Tu factura comercial es un documento: /api/documentos/?expediente=…",
