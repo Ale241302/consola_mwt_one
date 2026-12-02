@@ -51,6 +51,16 @@ class NodoBuilderArtifactsListCreateView(APIView):
         except (TypeError, ValueError):
             return Response({"detail": "nodo_id inválido"}, status=400)
 
+        # Sprint 2026-12-02 · Un client_b2b sólo ve nodos suyos (empresa dueña
+        # o con carga de un expediente suyo). Antes esta vista no tenía scope:
+        # con el UUID de un nodo ajeno listaba sus artefactos y sus archivos.
+        from apps.nodos.scope import client_can_see_nodo
+        from apps.core.permissions import _is_client_viewer as _cli
+
+        es_cliente = _cli(request.user)
+        if es_cliente and not client_can_see_nodo(request.user, nodo_id):
+            return Response({"detail": "Nodo no encontrado"}, status=404)
+
         qs = NodoBuilderArtifactInstance.objects.filter(
             nodo_id=nodo_id, is_active=True,
         ).order_by("-created_at")
@@ -58,8 +68,9 @@ class NodoBuilderArtifactsListCreateView(APIView):
         # Sprint 2026-07-30 · Visibilidad cliente: los usuarios con rol
         # client_b2b solo ven artefactos marcados como publicados. Staff
         # interno (admin/manager/operator/...) los ve todos.
-        if getattr(request.user, "is_client", False):
+        if es_cliente:
             qs = qs.filter(publicado=True)
+
 
         template_id = request.query_params.get("template_id")
         if template_id:
@@ -117,6 +128,11 @@ class NodoBuilderArtifactsListCreateView(APIView):
                 s = stats.get(str(it["id"]), {"lines_count": 0, "total_qty": 0})
                 it["lines_count"] = s["lines_count"]
                 it["total_qty"]   = s["total_qty"]
+            if es_cliente:
+                # El email del autor/editor es información interna de MWT.
+                for it in data:
+                    it.pop("created_by_name", None)
+                    it.pop("updated_by_name", None)
         return Response(data)
 
     # ── Create ────────────────────────────────────────
@@ -129,6 +145,11 @@ class NodoBuilderArtifactsListCreateView(APIView):
         # Defensa en profundidad: el nodo debe existir y estar activo.
         if not Nodo.objects.filter(pk=nodo_id, is_active=True).exists():
             return Response({"detail": "Nodo no existe"}, status=404)
+
+        from apps.core.permissions import _is_client_viewer as _cli
+
+        if _cli(request.user):
+            return Response({"detail": "Tu rol no puede crear artefactos."}, status=403)
 
         s = NodoBuilderArtifactInstanceSerializer(data=request.data)
         s.is_valid(raise_exception=True)
@@ -180,16 +201,32 @@ class NodoBuilderArtifactDetailView(APIView):
             return None
 
     def get(self, request, nodo_id, artifact_id):
+        from apps.core.permissions import _is_client_viewer as _cli
+        from apps.nodos.scope import client_can_see_nodo
+
+        es_cliente = _cli(request.user)
+        if es_cliente and not client_can_see_nodo(request.user, nodo_id):
+            return Response({"detail": "Artefacto no existe"}, status=404)
+
         obj = self._get_or_404(nodo_id, artifact_id)
         if obj is None:
             return Response({"detail": "Artefacto no existe"}, status=404)
+        if es_cliente and not obj.publicado:
+            return Response({"detail": "Artefacto no existe"}, status=404)
         payload = NodoBuilderArtifactInstanceSerializer(obj).data
+        if es_cliente:
+            payload.pop("created_by_name", None)
+            payload.pop("updated_by_name", None)
         # Sprint 2026-05-11 fase 5 · incluimos las líneas asociadas para
         # que el FE pueda renderizar el modal de edición pre-llenado.
         payload["lines"] = _lines_payload_for(obj, user=request.user)
         return Response(payload)
 
     def patch(self, request, nodo_id, artifact_id):
+        from apps.core.permissions import _is_client_viewer as _cli
+
+        if _cli(request.user):
+            return Response({"detail": "Tu rol no puede editar artefactos."}, status=403)
         obj = self._get_or_404(nodo_id, artifact_id)
         if obj is None:
             return Response({"detail": "Artefacto no existe"}, status=404)
@@ -222,6 +259,10 @@ class NodoBuilderArtifactDetailView(APIView):
         return Response(payload)
 
     def delete(self, request, nodo_id, artifact_id):
+        from apps.core.permissions import _is_client_viewer as _cli
+
+        if _cli(request.user):
+            return Response({"detail": "Tu rol no puede eliminar artefactos."}, status=403)
         obj = self._get_or_404(nodo_id, artifact_id)
         if obj is None:
             return Response({"detail": "Artefacto no existe"}, status=404)
@@ -380,6 +421,14 @@ class NodoBuilderArtifactAvailableLinesView(APIView):
         except (TypeError, ValueError):
             return Response({"detail": "nodo_id inválido"}, status=400)
 
+        # Sprint 2026-12-02 · Inventario del nodo: sin scope, un cliente veía
+        # el stock de almacenes ajenos.
+        from apps.core.permissions import _is_client_viewer as _cli
+        from apps.nodos.scope import client_can_see_nodo
+
+        if _cli(request.user) and not client_can_see_nodo(request.user, nodo_id):
+            return Response({"detail": "Nodo no encontrado"}, status=404)
+
         # Sprint 2026-05-11 fase 5 fix · template_id es OPCIONAL.
         # En modo create del scope todavía no hay template — devolvemos
         # qty_base sin descuento. Cuando se pasa template_id se aplica
@@ -511,6 +560,14 @@ class NodoBuilderArtifactExpedientesView(APIView):
             uuid.UUID(str(nodo_id))
         except (TypeError, ValueError):
             return Response({"detail": "nodo_id inválido"}, status=400)
+
+        # Sprint 2026-12-02 · Este auxiliar devuelve expedientes con saldo en
+        # el nodo: sin scope, un cliente veía expedientes de OTROS clientes.
+        from apps.core.permissions import _is_client_viewer as _cli
+        from apps.nodos.scope import client_can_see_nodo
+
+        if _cli(request.user) and not client_can_see_nodo(request.user, nodo_id):
+            return Response({"detail": "Nodo no encontrado"}, status=404)
 
         template_id = request.query_params.get("template_id")
         try:

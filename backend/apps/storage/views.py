@@ -72,8 +72,38 @@ def _user_can_access_key(user, key: str) -> bool:
     except Exception as e:
         log.warning("_user_can_access_key(documento) falló: %s", e)
 
-    # Fallback: permitir a staff autenticado para otros tipos de objeto.
-    # Esto cubre productos, marcas, logos, etc. hasta que se añada scoping.
+    # Artefactos del Builder (BL/AWB, packing list, factura, certificado…).
+    # El binario vive en `nodos.builder_artifact_instance.data` y hasta ahora
+    # caía en el fallback de abajo: cualquier usuario autenticado (incluido un
+    # client_b2b de otra empresa) podía descargarlo. Ahora se resuelve el
+    # artefacto: el cliente sólo accede si está `publicado` y el nodo es suyo.
+    try:
+        from apps.nodos.scope import client_can_see_artifact_key
+
+        allowed = client_can_see_artifact_key(user, key)
+        if allowed is not None:
+            return allowed
+    except Exception as e:  # noqa: BLE001 - defensivo: nunca 500 en descarga
+        log.warning("_user_can_access_key(artefacto) falló: %s", e)
+
+    # Fallback: staff autenticado puede leer otros objetos (productos, marcas,
+    # logos, etc.). Un cliente NO: si el key no se pudo resolver a un objeto
+    # suyo, no hay razón para entregarlo (fail-closed).
+    from apps.core.permissions import _is_client_viewer as _cli
+
+    if _cli(user):
+        # Excepción: rutas de expediente (`expedientes/<uuid>/…`,
+        # `expediente/<uuid>/…`). Se permite sólo si el expediente está en el
+        # scope del cliente, para no romper sus propios documentos.
+        import re as _re
+
+        m = _re.match(r"^expedientes?/([0-9a-fA-F-]{36})/", str(key))
+        if m:
+            exp_ids = scoped_expediente_ids(user)
+            if exp_ids is None:
+                return True
+            return str(m.group(1)) in {str(x) for x in exp_ids}
+        return False
     return True
 
 
@@ -300,6 +330,19 @@ class StorageViewSet(viewsets.ViewSet):
 
         if not key:
             return Response({"detail": "Falta 'key'"}, status=400)
+
+        # Sprint 2026-12-02 · Antes esta acción firmaba CUALQUIER key para
+        # cualquier usuario autenticado: era la puerta de atrás de
+        # `/api/storage/download/` (que sí valida). Un client_b2b podía pedir
+        # una URL de una factura interna o de un artefacto no publicado.
+        if kind == "get":
+            if not _user_can_access_key(request.user, key):
+                return Response({"detail": "No autorizado para este archivo"}, status=403)
+        else:
+            from apps.core.permissions import _is_client_viewer as _cli
+
+            if _cli(request.user):
+                return Response({"detail": "Tu rol no puede subir archivos."}, status=403)
 
         data = generate_signed_url(key=key, kind=kind, ttl=ttl, bucket=bkt)
         return Response(data)
